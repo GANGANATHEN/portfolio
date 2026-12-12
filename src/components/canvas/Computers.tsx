@@ -4,6 +4,12 @@ import { Canvas } from "@react-three/fiber";
 import { OrbitControls, Preload, useGLTF } from "@react-three/drei";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import CanvasLoader from "../Loader";
+import {
+  createSafeWebGLRenderer,
+  ThreeErrorBoundary,
+  useHasMounted,
+  WebGLContextGuard,
+} from "./webglUtils";
 
 type ComputersProps = {
   isMobile: boolean;
@@ -199,21 +205,26 @@ const ControlledOrbit: FC<ControlledOrbitProps> = ({ onDragChange }) => {
 };
 
 const ComputersCanvas = () => {
-  const [isMobile, setIsMobile] = useState(false);
-  const [isTablet, setIsTablet] = useState(false);
+  const mounted = useHasMounted();
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth <= 500 : false
+  );
+  const [isTablet, setIsTablet] = useState(() =>
+    typeof window !== "undefined"
+      ? window.innerWidth <= 1024 && window.innerWidth > 500
+      : false
+  );
   const [isHovered, setIsHovered] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
-  const [mounted, setMounted] = useState(false);
+  const [webglFailed, setWebglFailed] = useState(false);
 
   useEffect(() => {
-    setMounted(true);
     const handleResize = () => {
       const mobile = window.innerWidth <= 500;
       const tablet = window.innerWidth <= 1024 && window.innerWidth > 500;
       setIsMobile(mobile);
       setIsTablet(tablet);
     };
-    handleResize();
     window.addEventListener("resize", handleResize);
     return () => window.removeEventListener("resize", handleResize);
   }, []);
@@ -226,6 +237,10 @@ const ComputersCanvas = () => {
     );
   }
 
+  if (webglFailed) {
+    return <WorkstationFallback />;
+  }
+
   return (
     <ComputersErrorBoundary>
       <Canvas
@@ -236,12 +251,19 @@ const ComputersCanvas = () => {
           position: isMobile ? [15, 3, 5] : [20, 3, 5],
           fov: isMobile ? 35 : 25,
         }}
-        gl={{
-          antialias: true,
-          preserveDrawingBuffer: false,
-          powerPreference: "high-performance",
-          alpha: true,
-        }}
+        gl={(defaultProps) =>
+          createSafeWebGLRenderer(
+            defaultProps,
+            {
+              antialias: true,
+              preserveDrawingBuffer: false,
+              powerPreference: "high-performance",
+              alpha: true,
+              failIfMajorPerformanceCaveat: false,
+            },
+            () => setWebglFailed(true)
+          )
+        }
         onCreated={(state) => {
           // Explicitly clear to dark background with alpha 0 to prevent mobile white flash
           state.gl.setClearColor(0x050816, 0);
@@ -253,15 +275,18 @@ const ComputersCanvas = () => {
           touchAction: "pan-y",
         }}
       >
-        <Suspense fallback={<CanvasLoader />}>
-          <ControlledOrbit onDragChange={setIsDragging} />
-          <Computers
-            isMobile={isMobile}
-            isTablet={isTablet}
-            setHovered={setIsHovered}
-          />
-        </Suspense>
-        <Preload all />
+        <WebGLContextGuard onPermanentLoss={() => setWebglFailed(true)} />
+        <ThreeErrorBoundary onError={() => setWebglFailed(true)}>
+          <Suspense fallback={<CanvasLoader />}>
+            <ControlledOrbit onDragChange={setIsDragging} />
+            <Computers
+              isMobile={isMobile}
+              isTablet={isTablet}
+              setHovered={setIsHovered}
+            />
+          </Suspense>
+          <Preload all />
+        </ThreeErrorBoundary>
       </Canvas>
     </ComputersErrorBoundary>
   );

@@ -4,11 +4,17 @@ import { Canvas, useFrame } from "@react-three/fiber";
 import { Points, PointMaterial, Preload } from "@react-three/drei";
 import * as random from "maath/random";
 import type * as THREE from "three";
+import {
+  createSafeWebGLRenderer,
+  ThreeErrorBoundary,
+  useHasMounted,
+  WebGLContextGuard,
+} from "./webglUtils";
 
 const Stars = (props: React.ComponentPropsWithoutRef<typeof Points>) => {
   const ref = useRef<THREE.Points>(null);
   // Initial stars sphere setup
-  const [sphere] = useState(() => 
+  const [sphere] = useState(() =>
     random.inSphere(new Float32Array(5000), { radius: 1.2 }) as Float32Array
   );
 
@@ -35,16 +41,38 @@ const Stars = (props: React.ComponentPropsWithoutRef<typeof Points>) => {
 };
 
 const StarsCanvas = () => {
+  const mounted = useHasMounted();
+  const [webglFailed, setWebglFailed] = useState(false);
+
+  if (!mounted || webglFailed) {
+    return null;
+  }
+
   return (
     <div className="w-full h-auto absolute inset-0 z-[-1]">
-      <Canvas 
+      <Canvas
         camera={{ position: [0, 0, 1] }}
-        gl={{ failIfMajorPerformanceCaveat: false }} // WebGL error-a avoid panna
+        gl={(defaultProps) =>
+          createSafeWebGLRenderer(
+            defaultProps,
+            {
+              preserveDrawingBuffer: false,
+              failIfMajorPerformanceCaveat: false,
+            },
+            () => setWebglFailed(true)
+          )
+        }
       >
-        <Suspense fallback={null}>
-          <Stars />
-        </Suspense>
-        <Preload all />
+        <WebGLContextGuard
+          onPermanentLoss={() => setWebglFailed(true)}
+          disposeProceduralObjects
+        />
+        <ThreeErrorBoundary onError={() => setWebglFailed(true)}>
+          <Suspense fallback={null}>
+            <Stars />
+          </Suspense>
+          <Preload all />
+        </ThreeErrorBoundary>
       </Canvas>
     </div>
   );

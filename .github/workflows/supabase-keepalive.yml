@@ -1,0 +1,76 @@
+name: Supabase Free Plan Keep-Alive
+
+on:
+  schedule:
+    # Twice daily at 00:47 UTC (06:17 AM IST) and 12:47 UTC (06:17 PM IST)
+    - cron: "47 0,12 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supabase-keepalive
+  cancel-in-progress: false
+
+jobs:
+  keepalive:
+    name: Database Read-Only Heartbeat
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Send lightweight read-only heartbeat to Supabase
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${SUPABASE_URL:-}" ] || [ -z "${SUPABASE_ANON_KEY:-}" ]; then
+            echo "ERROR: Required secrets SUPABASE_URL and/or SUPABASE_ANON_KEY are not configured."
+            exit 1
+          fi
+
+          BASE_URL="${SUPABASE_URL%/}"
+          PRIMARY_ENDPOINT="${BASE_URL}/rest/v1/feedbacks?select=id&limit=1"
+          FALLBACK_ENDPOINT="${BASE_URL}/rest/v1/commands?select=id&limit=1"
+
+          MAX_ATTEMPTS=3
+          RETRY_DELAYS=(5 10)
+
+          ping_endpoint() {
+            local url="$1"
+            curl -sS -o /dev/null -w "%{http_code}" \
+              --connect-timeout 10 \
+              --max-time 20 \
+              -H "apikey: ${SUPABASE_ANON_KEY}" \
+              -H "Authorization: Bearer ${SUPABASE_ANON_KEY}" \
+              -H "Accept: application/json" \
+              "$url" || echo "000"
+          }
+
+          for attempt in $(seq 1 "$MAX_ATTEMPTS"); do
+            echo "Heartbeat attempt ${attempt}/${MAX_ATTEMPTS} at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            HTTP_STATUS="$(ping_endpoint "$PRIMARY_ENDPOINT")"
+
+            # If primary table is absent (404), check commands table without changing behavior
+            if [ "$HTTP_STATUS" = "404" ]; then
+              HTTP_STATUS="$(ping_endpoint "$FALLBACK_ENDPOINT")"
+            fi
+
+            if [[ "$HTTP_STATUS" =~ ^2[0-9]{2}$ ]]; then
+              echo "SUCCESS: Supabase read-only heartbeat succeeded with HTTP ${HTTP_STATUS}."
+              exit 0
+            fi
+
+            echo "WARN: Attempt ${attempt} returned HTTP ${HTTP_STATUS}."
+            if [ "$attempt" -lt "$MAX_ATTEMPTS" ]; then
+              DELAY="${RETRY_DELAYS[$((attempt - 1))]}"
+              echo "Retrying in ${DELAY}s..."
+              sleep "$DELAY"
+            fi
+          done
+
+          echo "FAILURE: Supabase heartbeat failed after ${MAX_ATTEMPTS} attempts."
+          exit 1

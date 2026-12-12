@@ -1,7 +1,8 @@
 'use client';
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import Image from "next/image";
-import { BallCanvas } from "./canvas";
+import { TechBallsCanvas, BallViewSlot } from "./canvas";
+import { useHasMounted } from "./canvas/webglUtils";
 import { technologies } from "@/constants";
 
 class CanvasErrorBoundary extends React.Component<
@@ -24,14 +25,38 @@ class CanvasErrorBoundary extends React.Component<
 }
 
 const Tech = () => {
-  const [mounted, setMounted] = useState(false);
+  const mounted = useHasMounted();
+  const [sectionEl, setSectionEl] = useState<HTMLElement | null>(null);
+  const [isInView, setIsInView] = useState(true);
+  const [webglFailed, setWebglFailed] = useState(false);
 
-  useEffect(() => {
-    setMounted(true);
+  const handleWebGLError = useCallback(() => {
+    setWebglFailed(true);
   }, []);
 
+  useEffect(() => {
+    if (!sectionEl || typeof IntersectionObserver === "undefined") return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (entry) {
+          setIsInView(entry.isIntersecting);
+        }
+      },
+      { rootMargin: "300px 0px" }
+    );
+
+    observer.observe(sectionEl);
+    return () => observer.disconnect();
+  }, [sectionEl]);
+
   return (
-    <section id="tech" className="padding py-16 max-w-7xl mx-auto scroll-mt-24">
+    <section
+      id="tech"
+      ref={setSectionEl}
+      className="padding py-16 max-w-7xl mx-auto scroll-mt-24 relative"
+    >
       <div className="flex flex-row flex-wrap justify-center gap-6 sm:gap-10">
         {technologies.map((technology) => {
           const fallbackOrb = (
@@ -60,17 +85,30 @@ const Tech = () => {
               className="w-20 h-20 sm:w-28 sm:h-28 2xl:w-32 2xl:h-32 cursor-grab active:cursor-grabbing flex items-center justify-center"
               key={technology.name}
             >
-              {mounted ? (
-                <CanvasErrorBoundary fallback={fallbackOrb}>
-                  <BallCanvas icon={technology.icon.src} />
-                </CanvasErrorBoundary>
-              ) : (
+              {!mounted ? (
                 <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-white/5 border border-white/10 animate-pulse" />
+              ) : webglFailed ? (
+                fallbackOrb
+              ) : (
+                <CanvasErrorBoundary fallback={fallbackOrb}>
+                  <BallViewSlot icon={technology.icon.src} fallback={fallbackOrb} />
+                </CanvasErrorBoundary>
               )}
             </div>
           );
         })}
       </div>
+
+      {/* Single shared WebGL Canvas for all 14 Tech Balls */}
+      {mounted && !webglFailed && sectionEl && (
+        <CanvasErrorBoundary fallback={null}>
+          <TechBallsCanvas
+            eventSource={sectionEl}
+            isInView={isInView}
+            onWebGLError={handleWebGLError}
+          />
+        </CanvasErrorBoundary>
+      )}
     </section>
   );
 };

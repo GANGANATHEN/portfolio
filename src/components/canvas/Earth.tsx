@@ -3,6 +3,12 @@ import React, { Suspense, useState, useEffect } from "react";
 import { Canvas } from "@react-three/fiber";
 import { OrbitControls, Preload, useGLTF } from "@react-three/drei";
 import CanvasLoader from "../Loader";
+import {
+  createSafeWebGLRenderer,
+  ThreeErrorBoundary,
+  useHasMounted,
+  WebGLContextGuard,
+} from "./webglUtils";
 
 type EarthProps = {
   setHovered: (hovered: boolean) => void;
@@ -31,6 +37,14 @@ const Earth = ({ setHovered, isMobile }: EarthProps) => {
   );
 };
 
+const EarthFallback = () => (
+  <div className="w-full h-full flex items-center justify-center">
+    <div className="w-44 h-44 sm:w-60 sm:h-60 rounded-full bg-radial from-cyan-500/20 via-blue-900/40 to-black border-2 border-cyan-400/30 flex items-center justify-center animate-pulse shadow-2xl shadow-cyan-500/20">
+      <span className="text-4xl">🌍</span>
+    </div>
+  </div>
+);
+
 class EarthErrorBoundary extends React.Component<
   { children: React.ReactNode },
   { hasError: boolean }
@@ -44,33 +58,47 @@ class EarthErrorBoundary extends React.Component<
   }
   render() {
     if (this.state.hasError) {
-      return (
-        <div className="w-full h-full flex items-center justify-center">
-          <div className="w-44 h-44 sm:w-60 sm:h-60 rounded-full bg-radial from-cyan-500/20 via-blue-900/40 to-black border-2 border-cyan-400/30 flex items-center justify-center animate-pulse shadow-2xl shadow-cyan-500/20">
-            <span className="text-4xl">🌍</span>
-          </div>
-        </div>
-      );
+      return <EarthFallback />;
     }
     return this.props.children;
   }
 }
 
 const EarthCanvas = () => {
+  const mounted = useHasMounted();
+  const [wrapperEl, setWrapperEl] = useState<HTMLDivElement | null>(null);
   const [isHovered, setIsHovered] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
-  const [isMobile, setIsMobile] = useState(false);
-  const [mounted, setMounted] = useState(false);
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth <= 640 : false
+  );
+  const [isInView, setIsInView] = useState(true);
+  const [webglFailed, setWebglFailed] = useState(false);
 
   useEffect(() => {
-    setMounted(true);
     const checkMobile = () => {
       setIsMobile(window.innerWidth <= 640);
     };
-    checkMobile();
     window.addEventListener("resize", checkMobile);
     return () => window.removeEventListener("resize", checkMobile);
   }, []);
+
+  useEffect(() => {
+    if (!wrapperEl || typeof IntersectionObserver === "undefined") return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (entry) {
+          setIsInView(entry.isIntersecting);
+        }
+      },
+      { rootMargin: "200px 0px" }
+    );
+
+    observer.observe(wrapperEl);
+    return () => observer.disconnect();
+  }, [wrapperEl]);
 
   if (!mounted) {
     return (
@@ -80,48 +108,69 @@ const EarthCanvas = () => {
     );
   }
 
+  if (webglFailed) {
+    return <EarthFallback />;
+  }
+
   return (
     <EarthErrorBoundary>
-      <Canvas
-        shadows
-        frameloop="demand"
-        dpr={[1, 2]}
-        gl={{ preserveDrawingBuffer: false, antialias: true, alpha: true }}
-        camera={{
-          fov: isMobile ? 45 : 45,
-          near: 0.1,
-          far: 1000,
-          position: isMobile ? [-4.5, 2.5, 6] : [-4, 3, 6],
-        }}
-        onCreated={(state) => {
-          state.gl.setClearColor(0x020205, 0);
-          state.gl.domElement.style.setProperty("touch-action", "pan-y", "important");
-        }}
-        style={{
-          width: "100%",
-          height: "100%",
-          cursor: isHovered ? (isDragging ? "grabbing" : "grab") : "auto",
-          touchAction: "pan-y",
-        }}
-      >
-        <Suspense fallback={<CanvasLoader />}>
-          <ambientLight intensity={1.8} />
-          <directionalLight position={[5, 3, 5]} intensity={2.6} />
-          <directionalLight position={[-5, -3, -5]} intensity={1.4} />
-          <pointLight position={[0, 5, 0]} intensity={1.8} />
-          <OrbitControls
-            autoRotate
-            enableZoom={false}
-            maxPolarAngle={Math.PI / 2}
-            minPolarAngle={Math.PI / 2}
-            enableRotate={true}
-            onStart={() => setIsDragging(true)}
-            onEnd={() => setIsDragging(false)}
-          />
-          <Earth setHovered={setIsHovered} isMobile={isMobile} />
-          <Preload all />
-        </Suspense>
-      </Canvas>
+      <div ref={setWrapperEl} className="w-full h-full">
+        <Canvas
+          shadows
+          frameloop="demand"
+          dpr={[1, 2]}
+          gl={(defaultProps) =>
+            createSafeWebGLRenderer(
+              defaultProps,
+              {
+                preserveDrawingBuffer: false,
+                antialias: true,
+                alpha: true,
+                powerPreference: "high-performance",
+                failIfMajorPerformanceCaveat: false,
+              },
+              () => setWebglFailed(true)
+            )
+          }
+          camera={{
+            fov: isMobile ? 45 : 45,
+            near: 0.1,
+            far: 1000,
+            position: isMobile ? [-4.5, 2.5, 6] : [-4, 3, 6],
+          }}
+          onCreated={(state) => {
+            state.gl.setClearColor(0x020205, 0);
+            state.gl.domElement.style.setProperty("touch-action", "pan-y", "important");
+          }}
+          style={{
+            width: "100%",
+            height: "100%",
+            cursor: isHovered ? (isDragging ? "grabbing" : "grab") : "auto",
+            touchAction: "pan-y",
+          }}
+        >
+          <WebGLContextGuard onPermanentLoss={() => setWebglFailed(true)} />
+          <ThreeErrorBoundary onError={() => setWebglFailed(true)}>
+            <Suspense fallback={<CanvasLoader />}>
+              <ambientLight intensity={1.8} />
+              <directionalLight position={[5, 3, 5]} intensity={2.6} />
+              <directionalLight position={[-5, -3, -5]} intensity={1.4} />
+              <pointLight position={[0, 5, 0]} intensity={1.8} />
+              <OrbitControls
+                autoRotate={isInView}
+                enableZoom={false}
+                maxPolarAngle={Math.PI / 2}
+                minPolarAngle={Math.PI / 2}
+                enableRotate={true}
+                onStart={() => setIsDragging(true)}
+                onEnd={() => setIsDragging(false)}
+              />
+              <Earth setHovered={setIsHovered} isMobile={isMobile} />
+              <Preload all />
+            </Suspense>
+          </ThreeErrorBoundary>
+        </Canvas>
+      </div>
     </EarthErrorBoundary>
   );
 };

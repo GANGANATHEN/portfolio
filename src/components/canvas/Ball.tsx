@@ -1,14 +1,22 @@
 "use client";
-import React, { Suspense } from "react";
+import React, { Suspense, useState } from "react";
 import { Canvas } from "@react-three/fiber";
 import {
   Decal,
   Float,
   OrbitControls,
+  PerspectiveCamera,
   Preload,
+  View,
   useTexture,
 } from "@react-three/drei";
 import CanvasLoader from "../Loader";
+import {
+  createSafeWebGLRenderer,
+  ThreeErrorBoundary,
+  useHasMounted,
+  WebGLContextGuard,
+} from "./webglUtils";
 
 const Ball = ({ imgUrl }: { imgUrl: string | { src: string } }) => {
   const texturePath = typeof imgUrl === "object" ? imgUrl.src : imgUrl;
@@ -41,23 +49,162 @@ const Ball = ({ imgUrl }: { imgUrl: string | { src: string } }) => {
   );
 };
 
-const BallCanvas = ({ icon }: { icon: string }) => {
+/**
+ * Renders a single interactive 3D tech ball inside a shared WebGL Canvas via <View>.
+ * Avoids allocating 14 separate WebGL contexts on the page.
+ */
+export const BallViewSlot = ({
+  icon,
+  fallback,
+}: {
+  icon: string;
+  fallback: React.ReactNode;
+}) => {
+  const [slotEl, setSlotEl] = useState<HTMLDivElement | null>(null);
+  const [textureFailed, setTextureFailed] = useState(false);
+
+  if (textureFailed) {
+    return <>{fallback}</>;
+  }
+
+  return (
+    <div
+      ref={setSlotEl}
+      className="w-full h-full relative"
+      style={{ touchAction: "pan-y" }}
+    >
+      <View className="w-full h-full">
+        <ThreeErrorBoundary onError={() => setTextureFailed(true)}>
+          <Suspense fallback={null}>
+            <PerspectiveCamera makeDefault position={[0, 0, 5]} fov={75} />
+            {slotEl && <OrbitControls enableZoom={false} domElement={slotEl} />}
+            <Ball imgUrl={icon} />
+          </Suspense>
+        </ThreeErrorBoundary>
+      </View>
+    </div>
+  );
+};
+
+/**
+ * Single shared WebGL Canvas serving all BallViewSlot instances in the Tech section.
+ */
+export const TechBallsCanvas = ({
+  eventSource,
+  isInView,
+  onWebGLError,
+}: {
+  eventSource: HTMLElement | null;
+  isInView: boolean;
+  onWebGLError: () => void;
+}) => {
+  const mounted = useHasMounted();
+  const [hasContext, setHasContext] = useState(true);
+
+  if (!mounted || !eventSource || !hasContext) {
+    return null;
+  }
+
+  const handleFailure = () => {
+    setHasContext(false);
+    onWebGLError();
+  };
+
+  return (
+    <div className="fixed inset-0 pointer-events-none z-10" aria-hidden="true">
+      <Canvas
+        frameloop={isInView ? "always" : "demand"}
+        dpr={[1, 2]}
+        eventSource={eventSource}
+        gl={(defaultProps) =>
+          createSafeWebGLRenderer(
+            defaultProps,
+            {
+              antialias: true,
+              alpha: true,
+              preserveDrawingBuffer: false,
+              powerPreference: "high-performance",
+              failIfMajorPerformanceCaveat: false,
+            },
+            handleFailure
+          )
+        }
+        onCreated={(state) => {
+          state.gl.setClearColor(0x000000, 0);
+        }}
+        style={{
+          width: "100%",
+          height: "100%",
+          pointerEvents: "none",
+          background: "transparent",
+        }}
+      >
+        <WebGLContextGuard
+          onPermanentLoss={handleFailure}
+          disposeProceduralObjects
+        />
+        <View.Port />
+        <Preload all />
+      </Canvas>
+    </div>
+  );
+};
+
+/**
+ * Standalone single-ball Canvas preserved for backwards compatibility.
+ */
+const BallCanvas = ({
+  icon,
+  fallback,
+}: {
+  icon: string;
+  fallback?: React.ReactNode;
+}) => {
+  const mounted = useHasMounted();
+  const [webglFailed, setWebglFailed] = useState(false);
+
+  if (!mounted) {
+    return null;
+  }
+
+  if (webglFailed) {
+    return <>{fallback ?? null}</>;
+  }
+
   return (
     <Canvas
       frameloop="demand"
       dpr={[1, 2]}
-      gl={{ preserveDrawingBuffer: true }}
+      gl={(defaultProps) =>
+        createSafeWebGLRenderer(
+          defaultProps,
+          {
+            preserveDrawingBuffer: false,
+            antialias: true,
+            alpha: true,
+            powerPreference: "high-performance",
+            failIfMajorPerformanceCaveat: false,
+          },
+          () => setWebglFailed(true)
+        )
+      }
       onCreated={(state) => {
+        state.gl.setClearColor(0x000000, 0);
         state.gl.domElement.style.setProperty("touch-action", "pan-y", "important");
       }}
       style={{ touchAction: "pan-y" }}
     >
-      <Suspense fallback={<CanvasLoader />}>
-        <OrbitControls enableZoom={false} />
-        <Ball imgUrl={icon} />
-      </Suspense>
-
-      <Preload all />
+      <WebGLContextGuard
+        onPermanentLoss={() => setWebglFailed(true)}
+        disposeProceduralObjects
+      />
+      <ThreeErrorBoundary onError={() => setWebglFailed(true)}>
+        <Suspense fallback={<CanvasLoader />}>
+          <OrbitControls enableZoom={false} />
+          <Ball imgUrl={icon} />
+        </Suspense>
+        <Preload all />
+      </ThreeErrorBoundary>
     </Canvas>
   );
 };
