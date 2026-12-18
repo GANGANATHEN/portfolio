@@ -1,9 +1,85 @@
 "use client";
 import React, { useEffect, useRef, useSyncExternalStore } from "react";
+import { Preload as DreiPreload } from "@react-three/drei";
 import * as THREE from "three";
 import { useThree } from "@react-three/fiber";
 
 const emptySubscribe = () => () => {};
+let webgl2Available: boolean | undefined;
+let rendererContextCreationFailed = false;
+let rendererCreationCount = 0;
+const webglAvailabilitySubscribers = new Set<() => void>();
+
+function subscribeWebGLAvailability(callback: () => void) {
+  webglAvailabilitySubscribers.add(callback);
+  return () => webglAvailabilitySubscribers.delete(callback);
+}
+
+function notifyWebGLAvailability() {
+  for (const subscriber of webglAvailabilitySubscribers) subscriber();
+}
+
+function diagnose(message: string, details?: unknown) {
+  if (process.env.NODE_ENV === "development") {
+    console.info(`[WebGL] ${message}`, details ?? "");
+  }
+}
+
+function probeWebGL2(): boolean {
+  if (webgl2Available !== undefined) return webgl2Available;
+
+  try {
+    const canvas = document.createElement("canvas");
+    const context = canvas.getContext("webgl2");
+    webgl2Available = context !== null;
+    if (context) {
+      // The probe only detects whether context creation is permitted. Release
+      // it immediately so it does not consume a long-lived browser context.
+      context.getExtension("WEBGL_lose_context")?.loseContext();
+    }
+  } catch (error) {
+    webgl2Available = false;
+    diagnose("WebGL 2 availability probe failed", error);
+  }
+
+  diagnose(`WebGL 2 ${webgl2Available ? "available" : "unavailable"}`);
+  return webgl2Available;
+}
+
+/** Test WebGL 2 before mounting a React Three Fiber Canvas. */
+export function useWebGLAvailability(): boolean | null {
+  useEffect(() => {
+    probeWebGL2();
+    notifyWebGLAvailability();
+  }, []);
+
+  return React.useSyncExternalStore(
+    subscribeWebGLAvailability,
+    () => rendererContextCreationFailed ? false : webgl2Available ?? null,
+    () => null
+  );
+}
+
+/** Development-only Canvas lifecycle trace; Strict Mode replay is visible. */
+export function useCanvasLifecycleDiagnostics(name: string, enabled = true): void {
+  useEffect(() => {
+    if (!enabled) return;
+    diagnose(`Canvas mounted: ${name}`);
+    return () => diagnose(`Canvas unmounted: ${name}`);
+  }, [enabled, name]);
+}
+
+/** Drei's Preload performs a CubeCamera render; record the renderer state in dev. */
+export function CanvasPreload({ all = true }: { all?: boolean }) {
+  const gl = useThree((state) => state.gl);
+  useEffect(() => {
+    diagnose("Drei Preload/CubeCamera pass", {
+      noopRenderer: Boolean((gl as THREE.WebGLRenderer & { isNoopRenderer?: boolean }).isNoopRenderer),
+      coordinateSystem: gl.coordinateSystem,
+    });
+  }, [gl]);
+  return <DreiPreload all={all} />;
+}
 
 /**
  * Hydration-safe mounted hook without synchronous setState in useEffect.
@@ -34,7 +110,7 @@ export class ThreeErrorBoundary extends React.Component<
   }
 
   componentDidCatch(error: unknown) {
-    console.warn("[WebGL Scene Error]:", error);
+    diagnose("Scene or model loading error", error);
     this.props.onError?.();
   }
 
@@ -96,8 +172,10 @@ function createNoopWebGLRenderer(
     state: {
       buffers: {
         depth: { setMask: noop },
+        getReversed: () => false,
       },
     },
+    coordinateSystem: THREE.WebGLCoordinateSystem,
     render: noop,
     compile: noop,
     clear: noop,
@@ -135,22 +213,35 @@ export function createSafeWebGLRenderer(
   options: THREE.WebGLRendererParameters = {},
   onInitError?: (error: unknown) => void
 ): THREE.WebGLRenderer {
-  if (typeof window === "undefined" || typeof WebGLRenderingContext === "undefined") {
-    const err = new Error("WebGLRenderingContext is unavailable in this environment.");
-    console.warn("[WebGL] Context unavailable:", err.message);
-    onInitError?.(err);
+  rendererCreationCount += 1;
+  diagnose(`Renderer creation #${rendererCreationCount}`);
+
+  if (typeof window === "undefined" || rendererContextCreationFailed) {
+    const err = new Error("WebGL renderer creation is unavailable or already failed.");
+    diagnose("Skipping renderer creation", err.message);
+    if (onInitError) queueMicrotask(() => onInitError(err));
     return createNoopWebGLRenderer(defaultProps.canvas);
   }
 
   try {
-    return new THREE.WebGLRenderer({
+    const renderer = new THREE.WebGLRenderer({
       ...defaultProps,
       failIfMajorPerformanceCaveat: false,
       ...options,
     });
+    rendererContextCreationFailed = false;
+    diagnose("Renderer initialized", {
+      coordinateSystem: renderer.coordinateSystem,
+      contextAttributes: renderer.getContext().getContextAttributes(),
+    });
+    return renderer;
   } catch (err) {
-    console.warn("[WebGL] Error creating WebGL context; activating fallback UI:", err);
-    onInitError?.(err);
+    rendererContextCreationFailed = true;
+    diagnose("Renderer initialization failed; later canvases will skip creation", err);
+    queueMicrotask(() => {
+      notifyWebGLAvailability();
+      onInitError?.(err);
+    });
     return createNoopWebGLRenderer(defaultProps.canvas);
   }
 }
@@ -159,7 +250,6 @@ interface WebGLContextGuardProps {
   onContextLost?: () => void;
   onContextRestored?: () => void;
   onPermanentLoss?: () => void;
-  disposeProceduralObjects?: boolean;
 }
 
 /**
@@ -170,10 +260,8 @@ export function WebGLContextGuard({
   onContextLost,
   onContextRestored,
   onPermanentLoss,
-  disposeProceduralObjects = false,
 }: WebGLContextGuardProps) {
   const gl = useThree((state) => state.gl);
-  const scene = useThree((state) => state.scene);
   const invalidate = useThree((state) => state.invalidate);
 
   const callbacksRef = useRef({ onContextLost, onContextRestored, onPermanentLoss });
@@ -184,7 +272,7 @@ export function WebGLContextGuard({
   useEffect(() => {
     const isStub = (gl as unknown as { isNoopRenderer?: boolean }).isNoopRenderer;
     const canvas = gl?.domElement;
-    if (isStub || !canvas) return;
+    if (isStub || !canvas || typeof canvas.addEventListener !== "function") return;
 
     let isDisposing = false;
     let recoveryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -193,13 +281,13 @@ export function WebGLContextGuard({
       if (isDisposing) return;
       // Required by the WebGL spec so the browser attempts context restoration
       event.preventDefault();
-      console.warn("[WebGL] Context lost. Waiting for GPU restoration...");
+      diagnose("Context lost; waiting for GPU restoration");
       callbacksRef.current.onContextLost?.();
 
       if (recoveryTimer) clearTimeout(recoveryTimer);
       recoveryTimer = setTimeout(() => {
         if (!isDisposing) {
-          console.warn("[WebGL] Context was not restored; switching to fallback UI.");
+          diagnose("Context was not restored; switching to fallback UI");
           callbacksRef.current.onPermanentLoss?.();
         }
       }, 1500);
@@ -211,7 +299,7 @@ export function WebGLContextGuard({
         clearTimeout(recoveryTimer);
         recoveryTimer = null;
       }
-      console.info("[WebGL] Context restored.");
+      diagnose("Context restored");
       invalidate();
       callbacksRef.current.onContextRestored?.();
     };
@@ -229,37 +317,8 @@ export function WebGLContextGuard({
       canvas.removeEventListener("webglcontextlost", handleContextLost, false);
       canvas.removeEventListener("webglcontextrestored", handleContextRestored, false);
 
-      if (disposeProceduralObjects && scene) {
-        try {
-          scene.traverse((obj) => {
-            const mesh = obj as THREE.Mesh;
-            if (mesh.geometry && typeof mesh.geometry.dispose === "function") {
-              mesh.geometry.dispose();
-            }
-            if (mesh.material) {
-              const materials = Array.isArray(mesh.material)
-                ? mesh.material
-                : [mesh.material];
-              for (const mat of materials) {
-                if (mat && typeof mat.dispose === "function") {
-                  mat.dispose();
-                }
-              }
-            }
-          });
-        } catch {
-          // Ignore disposal errors during unmount
-        }
-      }
-
-      try {
-        gl.renderLists?.dispose?.();
-        gl.dispose?.();
-      } catch {
-        // Ignore renderer disposal errors during unmount
-      }
     };
-  }, [gl, scene, invalidate, disposeProceduralObjects]);
+  }, [gl, invalidate]);
 
   return null;
 }

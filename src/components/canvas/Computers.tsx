@@ -1,13 +1,16 @@
 "use client";
 import React, { Suspense, useEffect, useRef, useState, type FC } from "react";
 import { Canvas } from "@react-three/fiber";
-import { OrbitControls, Preload, useGLTF } from "@react-three/drei";
+import { OrbitControls, useGLTF } from "@react-three/drei";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import CanvasLoader from "../Loader";
 import {
   createSafeWebGLRenderer,
+  CanvasPreload,
   ThreeErrorBoundary,
   useHasMounted,
+  useWebGLAvailability,
+  useCanvasLifecycleDiagnostics,
   WebGLContextGuard,
 } from "./webglUtils";
 
@@ -206,6 +209,7 @@ const ControlledOrbit: FC<ControlledOrbitProps> = ({ onDragChange }) => {
 
 const ComputersCanvas = () => {
   const mounted = useHasMounted();
+  const webglAvailable = useWebGLAvailability();
   const [isMobile, setIsMobile] = useState(() =>
     typeof window !== "undefined" ? window.innerWidth <= 500 : false
   );
@@ -217,6 +221,7 @@ const ComputersCanvas = () => {
   const [isHovered, setIsHovered] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [webglFailed, setWebglFailed] = useState(false);
+  useCanvasLifecycleDiagnostics("Computers", mounted && webglAvailable === true && !webglFailed);
 
   useEffect(() => {
     const handleResize = () => {
@@ -229,7 +234,7 @@ const ComputersCanvas = () => {
     return () => window.removeEventListener("resize", handleResize);
   }, []);
 
-  if (!mounted) {
+  if (!mounted || webglAvailable === null) {
     return (
       <div className="w-full h-full flex items-center justify-center">
         <div className="w-48 h-48 sm:w-64 sm:h-64 rounded-full bg-cyan-500/10 border border-cyan-500/20 animate-pulse" />
@@ -237,7 +242,7 @@ const ComputersCanvas = () => {
     );
   }
 
-  if (webglFailed) {
+  if (!webglAvailable || webglFailed) {
     return <WorkstationFallback />;
   }
 
@@ -285,7 +290,7 @@ const ComputersCanvas = () => {
               setHovered={setIsHovered}
             />
           </Suspense>
-          <Preload all />
+          <CanvasPreload all />
         </ThreeErrorBoundary>
       </Canvas>
     </ComputersErrorBoundary>

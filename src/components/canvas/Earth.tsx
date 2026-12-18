@@ -1,12 +1,15 @@
 "use client";
 import React, { Suspense, useState, useEffect } from "react";
 import { Canvas } from "@react-three/fiber";
-import { OrbitControls, Preload, useGLTF } from "@react-three/drei";
+import { OrbitControls, useGLTF } from "@react-three/drei";
 import CanvasLoader from "../Loader";
 import {
   createSafeWebGLRenderer,
+  CanvasPreload,
   ThreeErrorBoundary,
   useHasMounted,
+  useWebGLAvailability,
+  useCanvasLifecycleDiagnostics,
   WebGLContextGuard,
 } from "./webglUtils";
 
@@ -66,6 +69,7 @@ class EarthErrorBoundary extends React.Component<
 
 const EarthCanvas = () => {
   const mounted = useHasMounted();
+  const webglAvailable = useWebGLAvailability();
   const [wrapperEl, setWrapperEl] = useState<HTMLDivElement | null>(null);
   const [isHovered, setIsHovered] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
@@ -74,6 +78,7 @@ const EarthCanvas = () => {
   );
   const [isInView, setIsInView] = useState(true);
   const [webglFailed, setWebglFailed] = useState(false);
+  useCanvasLifecycleDiagnostics("Earth", mounted && webglAvailable === true && !webglFailed);
 
   useEffect(() => {
     const checkMobile = () => {
@@ -100,7 +105,7 @@ const EarthCanvas = () => {
     return () => observer.disconnect();
   }, [wrapperEl]);
 
-  if (!mounted) {
+  if (!mounted || webglAvailable === null) {
     return (
       <div className="w-full h-full flex items-center justify-center">
         <div className="w-40 h-40 sm:w-56 sm:h-56 rounded-full bg-cyan-500/10 border border-cyan-500/20 animate-pulse" />
@@ -108,7 +113,7 @@ const EarthCanvas = () => {
     );
   }
 
-  if (webglFailed) {
+  if (!webglAvailable || webglFailed) {
     return <EarthFallback />;
   }
 
@@ -166,7 +171,7 @@ const EarthCanvas = () => {
                 onEnd={() => setIsDragging(false)}
               />
               <Earth setHovered={setIsHovered} isMobile={isMobile} />
-              <Preload all />
+              <CanvasPreload all />
             </Suspense>
           </ThreeErrorBoundary>
         </Canvas>

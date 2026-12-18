@@ -1,13 +1,16 @@
 'use client';
 import { useState, useRef, Suspense } from "react";
 import { Canvas, useFrame } from "@react-three/fiber";
-import { Points, PointMaterial, Preload } from "@react-three/drei";
+import { Points, PointMaterial } from "@react-three/drei";
 import * as random from "maath/random";
 import type * as THREE from "three";
 import {
   createSafeWebGLRenderer,
+  CanvasPreload,
   ThreeErrorBoundary,
   useHasMounted,
+  useWebGLAvailability,
+  useCanvasLifecycleDiagnostics,
   WebGLContextGuard,
 } from "./webglUtils";
 
@@ -42,9 +45,11 @@ const Stars = (props: React.ComponentPropsWithoutRef<typeof Points>) => {
 
 const StarsCanvas = () => {
   const mounted = useHasMounted();
+  const webglAvailable = useWebGLAvailability();
   const [webglFailed, setWebglFailed] = useState(false);
+  useCanvasLifecycleDiagnostics("Stars", mounted && webglAvailable === true && !webglFailed);
 
-  if (!mounted || webglFailed) {
+  if (!mounted || webglAvailable !== true || webglFailed) {
     return null;
   }
 
@@ -63,15 +68,12 @@ const StarsCanvas = () => {
           )
         }
       >
-        <WebGLContextGuard
-          onPermanentLoss={() => setWebglFailed(true)}
-          disposeProceduralObjects
-        />
+        <WebGLContextGuard onPermanentLoss={() => setWebglFailed(true)} />
         <ThreeErrorBoundary onError={() => setWebglFailed(true)}>
           <Suspense fallback={null}>
             <Stars />
           </Suspense>
-          <Preload all />
+          <CanvasPreload all />
         </ThreeErrorBoundary>
       </Canvas>
     </div>

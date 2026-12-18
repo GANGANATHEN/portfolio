@@ -6,15 +6,17 @@ import {
   Float,
   OrbitControls,
   PerspectiveCamera,
-  Preload,
   View,
   useTexture,
 } from "@react-three/drei";
 import CanvasLoader from "../Loader";
 import {
   createSafeWebGLRenderer,
+  CanvasPreload,
   ThreeErrorBoundary,
   useHasMounted,
+  useWebGLAvailability,
+  useCanvasLifecycleDiagnostics,
   WebGLContextGuard,
 } from "./webglUtils";
 
@@ -99,9 +101,11 @@ export const TechBallsCanvas = ({
   onWebGLError: () => void;
 }) => {
   const mounted = useHasMounted();
+  const webglAvailable = useWebGLAvailability();
   const [hasContext, setHasContext] = useState(true);
+  useCanvasLifecycleDiagnostics("Tech Balls", mounted && webglAvailable === true && Boolean(eventSource) && hasContext);
 
-  if (!mounted || !eventSource || !hasContext) {
+  if (!mounted || webglAvailable !== true || !eventSource || !hasContext) {
     return null;
   }
 
@@ -139,12 +143,9 @@ export const TechBallsCanvas = ({
           background: "transparent",
         }}
       >
-        <WebGLContextGuard
-          onPermanentLoss={handleFailure}
-          disposeProceduralObjects
-        />
+        <WebGLContextGuard onPermanentLoss={handleFailure} />
         <View.Port />
-        <Preload all />
+        <CanvasPreload all />
       </Canvas>
     </div>
   );
@@ -161,13 +162,15 @@ const BallCanvas = ({
   fallback?: React.ReactNode;
 }) => {
   const mounted = useHasMounted();
+  const webglAvailable = useWebGLAvailability();
   const [webglFailed, setWebglFailed] = useState(false);
+  useCanvasLifecycleDiagnostics("Standalone Ball", mounted && webglAvailable === true && !webglFailed);
 
-  if (!mounted) {
+  if (!mounted || webglAvailable === null) {
     return null;
   }
 
-  if (webglFailed) {
+  if (!webglAvailable || webglFailed) {
     return <>{fallback ?? null}</>;
   }
 
@@ -194,16 +197,13 @@ const BallCanvas = ({
       }}
       style={{ touchAction: "pan-y" }}
     >
-      <WebGLContextGuard
-        onPermanentLoss={() => setWebglFailed(true)}
-        disposeProceduralObjects
-      />
+      <WebGLContextGuard onPermanentLoss={() => setWebglFailed(true)} />
       <ThreeErrorBoundary onError={() => setWebglFailed(true)}>
         <Suspense fallback={<CanvasLoader />}>
           <OrbitControls enableZoom={false} />
           <Ball imgUrl={icon} />
         </Suspense>
-        <Preload all />
+        <CanvasPreload all />
       </ThreeErrorBoundary>
     </Canvas>
   );

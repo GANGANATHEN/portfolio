@@ -34,9 +34,13 @@ test("Three.js WebGL Context Management & Supabase Keep-Alive Suite", async (t) 
     assert.ok(webglUtilsContent.includes('addEventListener("webglcontextlost"'), "Must listen for webglcontextlost");
     assert.ok(webglUtilsContent.includes("event.preventDefault()"), "Must call preventDefault on context loss to allow restoration");
     assert.ok(webglUtilsContent.includes('addEventListener("webglcontextrestored"'), "Must listen for webglcontextrestored");
-    assert.ok(webglUtilsContent.includes("gl.renderLists?.dispose?.()"), "Must dispose renderLists on unmount");
-    assert.ok(webglUtilsContent.includes("gl.dispose?.()"), "Must dispose WebGLRenderer on unmount");
+    assert.ok(!webglUtilsContent.includes("gl.dispose?.()"), "R3F Canvas owns renderer disposal; guard effect cleanup must not dispose a live renderer");
+    assert.ok(webglUtilsContent.includes("}, 1500);"), "Must restore fallback when context is not restored promptly");
     assert.ok(webglUtilsContent.includes("useSyncExternalStore"), "Must use hydration-safe useHasMounted hook");
+    assert.ok(webglUtilsContent.includes('canvas.getContext("webgl2")'), "Must probe WebGL 2 before mounting canvases");
+    assert.ok(webglUtilsContent.includes("rendererContextCreationFailed"), "Must avoid repeated renderer creation after initialization fails");
+    assert.ok(webglUtilsContent.includes("coordinateSystem: THREE.WebGLCoordinateSystem"), "No-op fallback must supply CubeCamera's expected coordinate system");
+    assert.ok(webglUtilsContent.includes("useCanvasLifecycleDiagnostics"), "Must provide development-only Canvas lifecycle diagnostics");
   });
 
   await t.test("3. All Three.js Canvas components use safe renderer creation, context guard, and error boundaries", async () => {

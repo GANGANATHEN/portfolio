@@ -2,7 +2,7 @@
 import React, { useState, useEffect, useCallback } from "react";
 import Image from "next/image";
 import { TechBallsCanvas, BallViewSlot } from "./canvas";
-import { useHasMounted } from "./canvas/webglUtils";
+import { useHasMounted, useWebGLAvailability } from "./canvas/webglUtils";
 import { technologies } from "@/constants";
 
 class CanvasErrorBoundary extends React.Component<
@@ -26,6 +26,7 @@ class CanvasErrorBoundary extends React.Component<
 
 const Tech = () => {
   const mounted = useHasMounted();
+  const webglAvailable = useWebGLAvailability();
   const [sectionEl, setSectionEl] = useState<HTMLElement | null>(null);
   const [isInView, setIsInView] = useState(true);
   const [webglFailed, setWebglFailed] = useState(false);
@@ -87,7 +88,7 @@ const Tech = () => {
             >
               {!mounted ? (
                 <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-white/5 border border-white/10 animate-pulse" />
-              ) : webglFailed ? (
+              ) : webglAvailable === false || webglFailed ? (
                 fallbackOrb
               ) : (
                 <CanvasErrorBoundary fallback={fallbackOrb}>
@@ -100,7 +101,7 @@ const Tech = () => {
       </div>
 
       {/* Single shared WebGL Canvas for all 14 Tech Balls */}
-      {mounted && !webglFailed && sectionEl && (
+      {mounted && webglAvailable === true && !webglFailed && sectionEl && (
         <CanvasErrorBoundary fallback={null}>
           <TechBallsCanvas
             eventSource={sectionEl}
