@@ -72,12 +72,21 @@ export function useCanvasLifecycleDiagnostics(name: string, enabled = true): voi
 /** Drei's Preload performs a CubeCamera render; record the renderer state in dev. */
 export function CanvasPreload({ all = true }: { all?: boolean }) {
   const gl = useThree((state) => state.gl);
+  const isNoopRenderer = Boolean(
+    (gl as THREE.WebGLRenderer & { isNoopRenderer?: boolean }).isNoopRenderer
+  );
+
   useEffect(() => {
     diagnose("Drei Preload/CubeCamera pass", {
-      noopRenderer: Boolean((gl as THREE.WebGLRenderer & { isNoopRenderer?: boolean }).isNoopRenderer),
+      noopRenderer: isNoopRenderer,
       coordinateSystem: gl.coordinateSystem,
     });
-  }, [gl]);
+  }, [gl, isNoopRenderer]);
+
+  if (isNoopRenderer) {
+    return null;
+  }
+
   return <DreiPreload all={all} />;
 }
 

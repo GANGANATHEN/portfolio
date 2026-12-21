@@ -426,3 +426,16 @@ canvas {
     padding-bottom: 0.25rem !important;
   }
 }
+
+/* CODEVERSE Custom Precision Cursor (Desktop fine pointer only) */
+@media (pointer: fine) {
+  .codeverse-cursor {
+    cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='8' fill='none' stroke='%2322d3ee' stroke-width='1.5' stroke-opacity='0.8'/%3E%3Ccircle cx='12' cy='12' r='2.2' fill='%23a5f3fc'/%3E%3C/svg%3E") 12 12, crosshair;
+  }
+  .codeverse-cursor button,
+  .codeverse-cursor a,
+  .codeverse-cursor input,
+  .codeverse-cursor textarea {
+    cursor: pointer;
+  }
+}

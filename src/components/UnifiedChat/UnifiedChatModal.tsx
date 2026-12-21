@@ -35,6 +35,19 @@ export default function UnifiedChatModal({ initialTab = "chatbot" }: UnifiedChat
     offsetTop,
   } = useChatResponsiveViewport(isOpen, isFullscreen);
 
+  // Listen for Codeverse Connection Gate open-chat events
+  useEffect(() => {
+    const handleCodeverseOpen = (e: Event) => {
+      const detail = (e as CustomEvent<{ tab?: "chatbot" | "livechat" }>).detail;
+      if (detail?.tab) {
+        setActiveTab(detail.tab);
+      }
+      setIsOpen(true);
+    };
+    window.addEventListener("codeverse:open-chat", handleCodeverseOpen);
+    return () => window.removeEventListener("codeverse:open-chat", handleCodeverseOpen);
+  }, []);
+
   // Keyboard navigation: Escape key handling
   useEffect(() => {
     if (!isOpen) return;
