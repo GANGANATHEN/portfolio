@@ -1,4 +1,4 @@
-// Assets import-a unga folder structure-ku etha mathiri correct-ah kuduthu irukkinga
+// Assets
 import {
   react,
   node,
